@@ -877,7 +877,7 @@ function beltRun(len,x,z,rotY,section){
   /* rollers under belt edges, spinning */
   const nr=Math.floor(len/.62);
   for(let i=0;i<=nr;i++){
-    const r=mesh(rollerGeo,rollerMat,-len/2+.3+i*.62,BELT_Y-.08,0); r.userData.section=section;
+    const r=mesh(rollerGeo,rollerMat,-len/2+.3+i*.62,BELT_Y-.08,0); r.userData.section=section; r.userData.radius=.115;
     g.add(r); rollers.push(r);
   }
   /* legs with cross braces + feet */
@@ -911,9 +911,18 @@ function makeDrive(x,section,label){
 }
 makeDrive(-13.2,1,'CONVEYOR 1 · DRIVE');
 makeDrive(53.5,2,'CONVEYOR 2 · DRIVE');
+/* end drums: cylinder axis BAKED into geometry (rotateX) like the rollers, so
+   spin is pure rotation.z about the drum's own axis. Previously axis was set
+   via mesh rotation.x=PI/2 and spin added rotation.z — Euler XYZ made the
+   drums tumble/precess instead of rolling. */
+const drumGeo=new THREE.CylinderGeometry(.42,.42,1.5,24); drumGeo.rotateX(Math.PI/2);
 for(const [ex,sec] of [[-56,1],[-11,1],[-6,2],[56,2]]){
-  const drum=mesh(new THREE.CylinderGeometry(.42,.42,1.5,24),steelMat(0x59646a,.35),ex,BELT_Y-.05,BELT_Z);
-  drum.rotation.x=Math.PI/2; drum.userData.section=sec; beltGroup.add(drum); rollers.push(drum);
+  const drum=mesh(drumGeo,steelMat(0x59646a,.35),ex,BELT_Y-.05,BELT_Z);
+  drum.userData.section=sec; drum.userData.radius=.42; beltGroup.add(drum); rollers.push(drum);
+  /* hub + rim marker on the camera-side end face so rolling is visible */
+  const hubGeo=new THREE.CylinderGeometry(.1,.1,.06,16); hubGeo.rotateX(Math.PI/2);
+  drum.add(mesh(hubGeo,steelMat(0x33393d,.4),0,0,.76));
+  drum.add(mesh(new THREE.BoxGeometry(.13,.2,.04),mat(0xd49b2a,.5,.25),0,.29,.76));
   /* end stop plate at transfer ends */
   if(ex===-11||ex===-6) beltGroup.add(mesh(new THREE.BoxGeometry(.09,.55,1.45),mat(0xd49b2a,.5,.25),ex+(ex===-11?.32:-.32),BELT_Y+.28,BELT_Z));
 }
@@ -2118,6 +2127,9 @@ window.__beltMoving=false; window.__camPhase='cell';
 window.__camState=()=>({pos:camera.position.toArray(),tgt:controls.target.toArray(),
   armBase:[TRANSFER_X,0,ARM_Z]});
 const sectionDist={1:0,2:0}; let activeBeltSection=0, activeBeltDir=1;
+window.__rollerState=()=>rollers.map(r=>({section:r.userData.section,radius:r.userData.radius,
+  rot:[r.rotation.x,r.rotation.y,r.rotation.z],pos:r.position.toArray()}));
+window.__sectionDist=()=>({1:sectionDist[1],2:sectionDist[2]});
 function setTransferUI(on){
   window.__transferring=on;
   document.querySelectorAll('#panel-prev,#panel-next,#cell-prev,#cell-next,#timeline button[data-cell]').forEach(b=>{b.disabled=on;});
@@ -2375,6 +2387,7 @@ function animate(){
   const t=clock.elapsedTime;
   if(document.body.dataset.mode!=='dynamic') return;
   /* conveyor: moves ONLY during guided travel / transfer, then stops */
+  const prevSectionDist={1:sectionDist[1],2:sectionDist[2]};
   if(transferSeq) updateTransfer(performance.now());
   else if(beltTravel){
     const k=Math.min(1,(performance.now()-beltTravel.t0)/beltTravel.dur);
@@ -2387,8 +2400,15 @@ function animate(){
     beltTexes[beltTravel.section].offset.x=-(sectionDist[beltTravel.section]/1.15)%1;
     if(k>=1){ beltTravel=null; window.__beltMoving=false; }
   }
-  if(window.__beltMoving) for(const r of rollers)
-    if(r.userData.section===activeBeltSection) r.rotation.z-=dt*7*activeBeltDir;
+  /* rollers + end drums roll with the belt: angle = belt distance / radius,
+     about each cylinder's own axis (z, baked into geometry). Signed section
+     distance gives direction automatically; zero delta when idle or on the
+     other section, so they stop exactly with the belt. Top surface moves
+     with belt: +x travel -> rotation.z decreases. */
+  for(const r of rollers){
+    const d=sectionDist[r.userData.section]-prevSectionDist[r.userData.section];
+    if(d) r.rotation.z-=d/r.userData.radius;
+  }
   /* sun/shadow follows current cell along the long hall */
   sun.position.x+=(controls.target.x+18-sun.position.x)*Math.min(1,dt*2);
   sun.target.position.set(controls.target.x,0,controls.target.z); sun.target.updateMatrixWorld();
