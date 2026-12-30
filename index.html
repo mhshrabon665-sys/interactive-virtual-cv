@@ -227,7 +227,7 @@ footer{padding:0 0 34px;color:var(--muted);font-size:12.5px;text-align:center}
   <div class="dyn-head">
     <div class="kicker">INTERACTIVE VIRTUAL CV</div>
     <h2>The Production Line</h2>
-    <p>A straight line, nine stops. Press Next and the conveyor carries you cell to cell — it only moves when you do.</p>
+    <p>Two conveyors, nine stops, one 6-DOF arm handing you across the middle. Press Next — the line only moves when you do.</p>
     <button class="tour-btn" id="btn-tour" type="button">▶&nbsp; Start the tour</button>
   </div>
   <aside class="panel" id="panel" aria-live="polite"></aside>
@@ -544,7 +544,7 @@ function renderPanel(i){
     </div>`;
   panel.innerHTML+=`<div class="progress"><i style="width:${(i+1)/CELLS.length*100}%"></i></div>
    <div class="cell-nav"><button id="panel-prev" ${i===0?'disabled':''}>← Back</button><span class="spacer"></span>
-   <span class="stop-no">STOP ${i} / ${CELLS.length-1}</span><span class="spacer"></span>
+   <span class="stop-no" id="stop-no">STOP ${i} / ${CELLS.length-1}</span><span class="spacer"></span>
    <button id="panel-next" ${i===CELLS.length-1?'disabled':''}>Next →</button></div>`;
   panel.scrollTop=0;
   bindCopy(panel);
@@ -558,6 +558,7 @@ function renderPanel(i){
   if(s.cad && window.__bindCad) window.__bindCad();
 }
 function goCell(i,user){
+  if(window.__transferring) return;
   currentCell=i;
   renderPanel(i);
   document.querySelectorAll('#timeline button[data-cell]').forEach(b=>{
@@ -804,7 +805,7 @@ const beltTex=beltStripeTex();
 const rollers=[];
 const rollerGeo=new THREE.CylinderGeometry(.115,.115,1.62,16); rollerGeo.rotateX(Math.PI/2); /* axis across belt, ends proud of skirt */
 const rollerMat=steelMat(0xaab4b8,.32);
-function beltRun(len,x,z,rotY){
+function beltRun(len,x,z,rotY,section){
   const g=new THREE.Group(); g.position.set(x,0,z); g.rotation.y=rotY;
   const tex=beltTex.clone(); tex.needsUpdate=true; tex.repeat.set(len/1.15,1);
   const top=new THREE.Mesh(new THREE.BoxGeometry(len,.07,1.42),
@@ -823,7 +824,7 @@ function beltRun(len,x,z,rotY){
   /* rollers under belt edges, spinning */
   const nr=Math.floor(len/.62);
   for(let i=0;i<=nr;i++){
-    const r=mesh(rollerGeo,rollerMat,-len/2+.3+i*.62,BELT_Y-.08,0);
+    const r=mesh(rollerGeo,rollerMat,-len/2+.3+i*.62,BELT_Y-.08,0); r.userData.section=section;
     g.add(r); rollers.push(r);
   }
   /* legs with cross braces + feet */
@@ -840,22 +841,27 @@ function beltRun(len,x,z,rotY){
   }
   beltGroup.add(g); return tex;
 }
-const beltTexes=[beltRun(LINE_LEN,0,BELT_Z,0)];
-/* end rollers / drive at line end */
-{
-  const drive=new THREE.Group(); drive.position.set(53.5,0,BELT_Z+1.35); beltGroup.add(drive);
+const TRANSFER_X=-8.5, PICK_X=-11.2, PLACE_X=-5.8;
+const beltTexes={1:beltRun(45,-33.5,BELT_Z,0,1),2:beltRun(62,25,BELT_Z,0,2)}; /* split line: -56..-11 and -6..56, transfer gap between */
+/* drives + end drums + end stops: one set per conveyor section */
+function makeDrive(x,section,label){
+  const drive=new THREE.Group(); drive.position.set(x,0,BELT_Z+1.35); beltGroup.add(drive);
   drive.add(mesh(new THREE.BoxGeometry(1.15,.85,.95),mat(0x2e6e63,.5,.3),0,.55,0));
   const motor=mesh(new THREE.CylinderGeometry(.34,.34,1.05,20),steelMat(0x707c82,.35),.95,.55,0);
   motor.rotation.z=Math.PI/2; drive.add(motor);
   for(let i=0;i<7;i++){ const fin=mesh(new THREE.TorusGeometry(.35,.028,8,24),steelMat(0x59646a,.4),.6+i*.12,.55,0);
     fin.rotation.y=Math.PI/2; drive.add(fin); }
   drive.add(mesh(new THREE.BoxGeometry(2.4,.12,1.3),steelMat(0x3c454a,.55),.35,.06,0));
-  const dtag=textPlane('DRIVE 0.75 kW',1.0,.3,{bg:'#fff8ea',fg:'#0f4c46',size:150,border:'#d49b2a'});
+  const dtag=textPlane(label,1.15,.3,{bg:'#fff8ea',fg:'#0f4c46',size:140,border:'#d49b2a'});
   dtag.position.set(0,.58,.49); drive.add(dtag);
-  for(const ex of[-LINE_LEN/2,LINE_LEN/2]){
-    const drum=mesh(new THREE.CylinderGeometry(.42,.42,1.5,24),steelMat(0x59646a,.35),ex,BELT_Y-.05,BELT_Z);
-    drum.rotation.x=Math.PI/2; beltGroup.add(drum); rollers.push(drum);
-  }
+}
+makeDrive(-13.2,1,'CONVEYOR 1 · DRIVE');
+makeDrive(53.5,2,'CONVEYOR 2 · DRIVE');
+for(const [ex,sec] of [[-56,1],[-11,1],[-6,2],[56,2]]){
+  const drum=mesh(new THREE.CylinderGeometry(.42,.42,1.5,24),steelMat(0x59646a,.35),ex,BELT_Y-.05,BELT_Z);
+  drum.rotation.x=Math.PI/2; drum.userData.section=sec; beltGroup.add(drum); rollers.push(drum);
+  /* end stop plate at transfer ends */
+  if(ex===-11||ex===-6) beltGroup.add(mesh(new THREE.BoxGeometry(.09,.55,1.45),mat(0xd49b2a,.5,.25),ex+(ex===-11?.32:-.32),BELT_Y+.28,BELT_Z));
 }
 /* carrier pallet: rides the line only during guided transitions */
 const CELL_X=[-47,-36,-25,-14,-3,8,19,36,51];
@@ -875,6 +881,104 @@ const carrier=new THREE.Group();
   carrier.position.set(CELL_X[0],BELT_Y+.1,BELT_Z);
   beltGroup.add(carrier);
 }
+
+/* ---------- TRANSFER CELL: 6-DOF articulated arm between conveyors ---------- */
+window.__transferring=false; window.__armPhase='park'; window.__carrierSection=1;
+const arm={};
+{
+  const ORANGE=0xd96c1e, WHITE=0xf2efe8, DARK=0x2c3438;
+  const base=new THREE.Group(); base.position.set(TRANSFER_X,0,5.9); world.add(base); arm.base=base;
+  /* floor marking + safety fencing + light curtain */
+  const markMat=mat(0xd49b2a,.7);
+  for(const [w,d,x,z] of [[8.6,.14,0,-2.2],[8.6,.14,0,2.6],[.14,4.9,-4.3,.2],[.14,4.9,4.3,.2]])
+    base.add(mesh(new THREE.BoxGeometry(w,.025,d),markMat,x,.015,z));
+  const fenceMat=new THREE.MeshStandardMaterial({color:0x8fa3a8,roughness:.5,metalness:.5,transparent:true,opacity:.28,side:THREE.DoubleSide});
+  for(const fx of[-4.3,4.3]){
+    const panel=mesh(new THREE.BoxGeometry(.05,1.5,4.8),fenceMat,fx,.85,.2); panel.castShadow=false; base.add(panel);
+    for(const fz of[-2.2,.2,2.6]) base.add(mesh(new THREE.CylinderGeometry(.045,.045,1.65,10),mat(0xd49b2a,.5,.3),fx,.82,fz));
+    base.add(mesh(new THREE.BoxGeometry(.07,.07,4.8),mat(0xd49b2a,.5,.3),fx,1.62,.2));
+  }
+  for(const lx of[-3.1,3.1]){ /* light-curtain posts with red beams across gap approach */
+    base.add(mesh(new THREE.BoxGeometry(.14,1.7,.14),mat(DARK,.5,.3),lx,.85,-2.55));
+    base.add(mesh(new THREE.BoxGeometry(.16,.16,.16),mat(0xc0392b,.45),lx,1.78,-2.55));
+  }
+  for(let i=0;i<4;i++){
+    const beam=mesh(new THREE.CylinderGeometry(.012,.012,6.2,6),
+      new THREE.MeshBasicMaterial({color:0xff3b30,transparent:true,opacity:.55}),0,.45+i*.36,-2.55);
+    beam.rotation.z=Math.PI/2; base.add(beam);
+  }
+  const sign=textPlane('TRANSFER CELL · 6-DOF',3.4,.62,{bg:'#12332f',fg:'#ffe9b8',size:120,border:'#d49b2a'});
+  sign.position.set(0,3.55,-1.4); base.add(sign);
+  for(const px of[-1.9,1.9]) base.add(mesh(new THREE.CylinderGeometry(.05,.05,3.3,10),steelMat(0x4a5458,.45),px,1.65,-1.4));
+  /* controller cabinet + cable */
+  const cab=new THREE.Group(); cab.position.set(3.3,0,1.5); base.add(cab);
+  cab.add(mesh(new RoundedBoxGeometry(.95,1.55,.6,2,.04),mat(0x3f5a54,.5,.25),0,.8,0));
+  const scr=textPlane('ARM CTRL\nAUTO',.62,.5,{bg:'#10201d',fg:'#7ee2a8',size:120}); scr.position.set(0,1.12,.32); cab.add(scr);
+  for(let i=0;i<3;i++) cab.add(mesh(new THREE.CylinderGeometry(.045,.045,.04,12),mat([0xc0392b,0x2ecc71,0xd49b2a][i],.45),-.22+i*.22,.62,.32)).children;
+  const cablePts=[new THREE.Vector3(2.9,.25,1.3),new THREE.Vector3(1.8,.08,.9),new THREE.Vector3(.7,.1,.45),new THREE.Vector3(.35,.55,.2)];
+  base.add(mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(cablePts),24,.055,8),mat(DARK,.75)));
+  /* pedestal + AXIS 1 base rotation */
+  base.add(mesh(new THREE.CylinderGeometry(.85,1.0,.32,28),mat(DARK,.55,.3),0,.16,0));
+  for(let i=0;i<8;i++){ const a=i/8*Math.PI*2;
+    base.add(mesh(new THREE.CylinderGeometry(.055,.055,.1,10),steelMat(0x9aa6ab,.35),Math.cos(a)*.78,.35,Math.sin(a)*.78)); }
+  const j1=new THREE.Group(); j1.position.y=.32; base.add(j1); arm.j1=j1;
+  j1.add(mesh(new THREE.CylinderGeometry(.62,.72,.75,28),mat(ORANGE,.45,.15),0,.38,0));
+  j1.add(mesh(new THREE.TorusGeometry(.63,.05,10,32),mat(DARK,.5,.3),0,.72,0)).children;
+  j1.children[j1.children.length-1].rotation.x=Math.PI/2;
+  /* AXIS 2 shoulder pitch */
+  const j2=new THREE.Group(); j2.position.y=.95; j1.add(j2); arm.j2=j2;
+  const sh=mesh(new THREE.CylinderGeometry(.42,.42,.78,24),mat(WHITE,.45,.1),0,0,0); sh.rotation.z=Math.PI/2; j2.add(sh);
+  for(const sx of[-.42,.42]){ const cap=mesh(new THREE.CylinderGeometry(.2,.2,.08,20),mat(DARK,.5,.3),sx,0,0); cap.rotation.z=Math.PI/2; j2.add(cap); }
+  const link1=mesh(new RoundedBoxGeometry(.52,2.3,.62,3,.12),mat(ORANGE,.45,.15),0,1.08,0); j2.add(link1);
+  j2.add(mesh(new RoundedBoxGeometry(.56,.5,.66,2,.08),mat(WHITE,.5,.1),0,.28,0));
+  const cable2=mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(
+    [new THREE.Vector3(.34,.1,.2),new THREE.Vector3(.42,1.1,.28),new THREE.Vector3(.34,2.15,.18)]),20,.045,8),mat(DARK,.75));
+  j2.add(cable2);
+  /* AXIS 3 elbow pitch */
+  const j3=new THREE.Group(); j3.position.y=2.25; j2.add(j3); arm.j3=j3;
+  const el=mesh(new THREE.CylinderGeometry(.34,.34,.66,24),mat(WHITE,.45,.1),0,0,0); el.rotation.z=Math.PI/2; j3.add(el);
+  for(const sx of[-.36,.36]){ const cap=mesh(new THREE.CylinderGeometry(.16,.16,.08,18),mat(DARK,.5,.3),sx,0,0); cap.rotation.z=Math.PI/2; j3.add(cap); }
+  j3.add(mesh(new RoundedBoxGeometry(.42,2.05,.5,3,.1),mat(ORANGE,.45,.15),0,.95,0));
+  /* AXIS 4 wrist roll (along forearm) */
+  const j4=new THREE.Group(); j4.position.y=2.0; j3.add(j4); arm.j4=j4;
+  j4.add(mesh(new THREE.CylinderGeometry(.27,.27,.55,22),mat(DARK,.5,.3),0,.12,0));
+  /* AXIS 5 wrist pitch */
+  const j5=new THREE.Group(); j5.position.y=.42; j4.add(j5); arm.j5=j5;
+  const wr=mesh(new THREE.CylinderGeometry(.22,.22,.5,20),mat(WHITE,.45,.1),0,0,0); wr.rotation.z=Math.PI/2; j5.add(wr);
+  /* AXIS 6 tool flange roll + parallel gripper */
+  const j6=new THREE.Group(); j6.position.y=.3; j5.add(j6); arm.j6=j6;
+  j6.add(mesh(new THREE.CylinderGeometry(.24,.24,.16,22),steelMat(0x9aa6ab,.3),0,.05,0));
+  j6.add(mesh(new RoundedBoxGeometry(.72,.2,.4,2,.04),mat(DARK,.5,.3),0,.22,0));
+  arm.fingers=[];
+  for(const fx of[-1,1]){
+    const f=new THREE.Group(); f.position.set(fx*.34,.3,0); j6.add(f);
+    f.add(mesh(new THREE.BoxGeometry(.09,.62,.3),steelMat(0x59646a,.35),0,.3,0));
+    f.add(mesh(new THREE.BoxGeometry(.09,.16,.34),mat(0xd49b2a,.6),-fx*.05,.58,0));
+    arm.fingers.push(f);
+  }
+}
+/* poses: [j1 yaw, j2 shoulder, j3 elbow, j4 roll, j5 wrist, j6 flange, grip 0=open 1=closed] */
+const ARM_POSES={
+  park:      [ 1.05,-.28, 1.55, 0,   -1.25, 0,   0],
+  pickHover: [  .74,-.95, 1.72, .25, -1.05, .3,  0],
+  pick:      [  .74,-1.12, 1.86, .25, -.95,  .3,  0],
+  pickGrip:  [  .74,-1.12, 1.86, .25, -.95,  .3,  1],
+  lift:      [  .74,-.72, 1.45, .45, -1.0,  .55, 1],
+  swing:     [ 0,   -.62, 1.32, .9,  -1.0,  1.1, 1],
+  placeHover:[-.74,-.95, 1.72, .25, -1.05, .3,  1],
+  place:     [-.74,-1.12, 1.86, .25, -.95,  .3,  1],
+  placeOpen: [-.74,-1.12, 1.86, .25, -.95,  .3,  0],
+};
+let armPose=[...ARM_POSES.park];
+function applyArmPose(p){
+  armPose=[...p];
+  arm.j1.rotation.y=p[0]; arm.j2.rotation.x=p[1]; arm.j3.rotation.x=p[2];
+  arm.j4.rotation.y=p[3]; arm.j5.rotation.x=p[4]; arm.j6.rotation.y=p[5];
+  const gap=.36-p[6]*.13;
+  arm.fingers[0].position.x=-gap; arm.fingers[1].position.x=gap;
+}
+applyArmPose(armPose);
+
 const workpieces=[]; /* parked crates removed: one guided carrier only */
 
 /* ---------- cells ---------- */
@@ -1778,7 +1882,7 @@ function tourStep(i){
     tourTimer=setTimeout(()=>{ stampDrop(); stopTour(); },2600);
     return;
   }
-  tourTimer=setTimeout(()=>tourStep(i+1),4200);
+  tourTimer=setTimeout(()=>tourStep(i+1),(i===3)?11500:4200); /* allow arm transfer */
 }
 tourBtn.onclick=()=>{
   if(touring){stopTour();return;}
@@ -1817,20 +1921,115 @@ function frameOpening(){
   const [p,t]=panelAware(cellCam[0].clone(),cellFocus[0].clone());
   camera.position.copy(p); controls.target.copy(t);
 }
-let prevCell=0, beltTravel=null;
+let prevCell=0, beltTravel=null, transferSeq=null;
 window.__beltMoving=false;
+const sectionDist={1:0,2:0}; let activeBeltSection=0, activeBeltDir=1;
+function setTransferUI(on){
+  window.__transferring=on;
+  document.querySelectorAll('#panel-prev,#panel-next,#cell-prev,#cell-next,#timeline button[data-cell]').forEach(b=>{b.disabled=on;});
+  const sn=document.getElementById('stop-no');
+  if(sn&&on) sn.textContent='TRANSFER CELL · 6-DOF ARM — TRANSFERRING…';
+}
+function startTransfer(from,to){
+  const fwd=to>from;
+  const pickX=fwd?PICK_X:PLACE_X, placeX=fwd?PLACE_X:PICK_X;
+  const fromSec=fwd?1:2, toSec=fwd?2:1;
+  const P=ARM_POSES;
+  const seq={t0:performance.now(),from,to,fwd,fromSec,toSec,pickX,placeX,
+    startX:carrier.position.x,endX:CELL_X[to],phase:''};
+  /* phase table: [name,dur,poseFrom,poseTo] belt phases handled specially */
+  const pickPose=fwd?P.pick:P.place, pickGrip=fwd?P.pickGrip:P.place,
+        liftPose=fwd?P.lift:[...P.lift], placePose=fwd?P.place:P.pick;
+  if(!fwd){ liftPose[0]=-P.lift[0]; }
+  seq.phases=[
+    ['belt-in',1500,null,null],
+    ['approach',950,P.park,fwd?P.pickHover:P.placeHover],
+    ['descend',650,fwd?P.pickHover:P.placeHover,pickPose],
+    ['grip',550,pickPose,pickGrip],
+    ['lift',850,pickGrip,liftPose],
+    ['swing',1450,liftPose,fwd?P.placeHover:P.pickHover],
+    ['lower',750,fwd?P.placeHover:P.pickHover,placePose],
+    ['release',550,placePose,fwd?P.placeOpen:P.pick],
+    ['park',900,fwd?P.placeOpen:P.pick,P.park],
+    ['belt-out',1500,null,null],
+  ];
+  seq.total=seq.phases.reduce((a,ph)=>a+ph[1],0);
+  transferSeq=seq; setTransferUI(true);
+  /* camera to transfer cell */
+  const tgt=new THREE.Vector3(TRANSFER_X,1.7,BELT_Z);
+  const pos=new THREE.Vector3(TRANSFER_X+3.2,6.4,BELT_Z+14.5);
+  const [pp,tt]=panelAware(pos,tgt); flyTo(pp,tt,1500);
+}
 window.__focusCell=(i,user)=>{
   opening=false;
   if(user){ userInteracted=true; controls.autoRotate=false; if(touring) stopTour(); }
   if(i!==1 && typeof resetCad==='function') resetCad();
   const from=prevCell; prevCell=i;
+  const crossing=(from<=3&&i>=4)||(from>=4&&i<=3);
+  if(crossing && i!==from){ startTransfer(from,i); return; }
   const dist=Math.abs(i-from);
   const dur=dist===0?900:(dist===1?1900:Math.min(3400,1900+dist*320));
   const [pos,tgt]=panelAware(cellCam[i].clone(),cellFocus[i].clone());
   flyTo(pos,tgt,dur);
-  beltTravel={t0:performance.now(),dur,fromX:CELL_X[from],toX:CELL_X[i],dir:Math.sign(CELL_X[i]-CELL_X[from])||1};
+  beltTravel={t0:performance.now(),dur,fromX:carrier.position.x,toX:CELL_X[i],
+    dir:Math.sign(CELL_X[i]-carrier.position.x)||1,section:i<=3?1:2};
   window.__beltMoving=dist>0;
+  activeBeltSection=beltTravel.section; activeBeltDir=beltTravel.dir;
+  window.__carrierSection=beltTravel.section;
 };
+function updateTransfer(now){
+  const seq=transferSeq; if(!seq) return;
+  let el=now-seq.t0, acc=0, ph=null, k=0;
+  for(const phase of seq.phases){
+    if(el<acc+phase[1]){ ph=phase; k=(el-acc)/phase[1]; break; }
+    acc+=phase[1];
+  }
+  if(!ph){ /* done */
+    carrier.position.set(seq.endX,BELT_Y+.1,BELT_Z);
+    window.__carrierSection=seq.toSec; window.__beltMoving=false;
+    window.__armPhase='park'; applyArmPose(ARM_POSES.park);
+    transferSeq=null; setTransferUI(false);
+    const sn=document.getElementById('stop-no');
+    if(sn) sn.textContent='STOP '+seq.to+' / 8';
+    return;
+  }
+  const [name,dur,pFrom,pTo]=ph;
+  if(seq.phase!==name){ seq.phase=name; window.__armPhase=name;
+    if(name==='belt-out'){
+      const [pos,tgt]=panelAware(cellCam[seq.to].clone(),cellFocus[seq.to].clone());
+      flyTo(pos,tgt,dur);
+    }
+    if(name==='lift') window.__carrierSection='arm';
+    if(name==='release') window.__carrierSection=seq.toSec;
+  }
+  const e=ease(Math.min(1,k));
+  window.__beltMoving=(name==='belt-in'||name==='belt-out');
+  activeBeltSection=name==='belt-in'?seq.fromSec:seq.toSec;
+  activeBeltDir=seq.fwd?1:-1;
+  if(name==='belt-in'){
+    carrier.position.x=seq.startX+(seq.pickX-seq.startX)*e;
+    carrier.position.y=BELT_Y+.1; carrier.position.z=BELT_Z;
+    sectionDist[seq.fromSec]+= (seq.pickX-seq.startX)*e - (seq._lastIn||0); seq._lastIn=(seq.pickX-seq.startX)*e;
+  }else if(name==='belt-out'){
+    carrier.position.x=seq.placeX+(seq.endX-seq.placeX)*e;
+    carrier.position.y=BELT_Y+.1; carrier.position.z=BELT_Z;
+    sectionDist[seq.toSec]+= (seq.endX-seq.placeX)*e - (seq._lastOut||0); seq._lastOut=(seq.endX-seq.placeX)*e;
+  }else{
+    if(pFrom&&pTo) applyArmPose(pFrom.map((v,j)=>v+(pTo[j]-v)*e));
+    if(name==='lift'||name==='swing'||name==='lower'){
+      const liftK=name==='lift'?e:(name==='swing'?1:1-e);
+      const swingK=name==='lift'?0:(name==='swing'?e:1);
+      carrier.position.x=seq.pickX+(seq.placeX-seq.pickX)*ease(swingK);
+      carrier.position.z=BELT_Z+Math.sin(swingK*Math.PI)*1.15;
+      carrier.position.y=BELT_Y+.1+liftK*1.55;
+    }else if(name==='grip'||name==='descend'||name==='approach'){
+      carrier.position.set(seq.pickX,BELT_Y+.1,BELT_Z);
+    }else{
+      carrier.position.set(seq.placeX,BELT_Y+.1,BELT_Z);
+    }
+  }
+  for(const sec of[1,2]) beltTexes[sec].offset.x=-(sectionDist[sec]/1.15)%1;
+}
 canvas.addEventListener('pointerdown',()=>{
   userInteracted=true; controls.autoRotate=false;
   if(touring) stopTour();
@@ -1937,17 +2136,21 @@ function animate(){
   const dt=Math.min(clock.getDelta(),.05);
   const t=clock.elapsedTime;
   if(document.body.dataset.mode!=='dynamic') return;
-  /* conveyor: moves ONLY during guided cell-to-cell travel, then stops */
-  if(beltTravel){
+  /* conveyor: moves ONLY during guided travel / transfer, then stops */
+  if(transferSeq) updateTransfer(performance.now());
+  else if(beltTravel){
     const k=Math.min(1,(performance.now()-beltTravel.t0)/beltTravel.dur);
     const e=ease(k);
-    carrier.position.x=beltTravel.fromX+(beltTravel.toX-beltTravel.fromX)*e;
+    const nx=beltTravel.fromX+(beltTravel.toX-beltTravel.fromX)*e;
+    sectionDist[beltTravel.section]+=nx-carrier.position.x;
+    carrier.position.x=nx;
     carrier.position.y=BELT_Y+.1+Math.sin(k*Math.PI)*.03;
-    beltDist=(carrier.position.x-CELL_X[0]);
-    for(const tex of beltTexes) tex.offset.x=-(beltDist/1.15)%1;
+    carrier.position.z=BELT_Z;
+    beltTexes[beltTravel.section].offset.x=-(sectionDist[beltTravel.section]/1.15)%1;
     if(k>=1){ beltTravel=null; window.__beltMoving=false; }
   }
-  if(window.__beltMoving) for(const r of rollers) r.rotation.z-=dt*7*(beltTravel?beltTravel.dir:1);
+  if(window.__beltMoving) for(const r of rollers)
+    if(r.userData.section===activeBeltSection) r.rotation.z-=dt*7*activeBeltDir;
   /* sun/shadow follows current cell along the long hall */
   sun.position.x+=(controls.target.x+18-sun.position.x)*Math.min(1,dt*2);
   sun.target.position.set(controls.target.x,0,controls.target.z); sun.target.updateMatrixWorld();
