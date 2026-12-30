@@ -1050,7 +1050,7 @@ const ARM_POSES={
   pick:      [  .804,-.64,-1.03,0,   -1.47, .804,  0],
   pickGrip:  [  .804,-.64,-1.03,0,   -1.47, .804,  1],
   lift:      [  .804,-.50,-.80, 0,   -1.84, .804,  1],
-  swing:     [ 0,   -.50,-.80, 0,   -1.84, 0,     1],
+  swing:     [ 0,   -.11,-1.23,0,   -1.80, 0,     1], /* IK centre: parcel z=BELT_Z, elbow retracted */
   placeHover:[-.804,-.70,-.56, 0,   -1.88,-.804,  1],
   place:     [-.804,-.64,-1.03,0,   -1.47,-.804,  1],
   placeOpen: [-.804,-.64,-1.03,0,   -1.47,-.804,  0],
@@ -1064,6 +1064,28 @@ function applyArmPose(p){
   arm.fingers[0].position.x=-gap; arm.fingers[1].position.x=gap;
 }
 applyArmPose(armPose);
+/* IK: pose that puts the pad midpoint on a desired carrier position.
+   Tool axis stays vertical-down (j2+j3+j5=-PI) and j6=yaw keeps the pad
+   axis on world X, so pads stay on the crate side faces. Base yaw points
+   the arm plane at the parcel while shoulder/elbow retract/extend, so the
+   parcel can cross on the belt plane (z=BELT_Z) instead of arcing back
+   toward the arm base and hiding behind the column. */
+function armPoseForCarrier(c,grip,attachOffset){
+  const off=attachOffset||new THREE.Vector3(0,-.635,0);
+  const tx=c.x-off.x, ty=c.y-off.y, tz=c.z-off.z; /* pad-midpoint target */
+  const vx=tx-TRANSFER_X, vz=tz-5.2; /* arm base z */
+  const yaw=Math.atan2(-vx,-vz);
+  const dh=Math.hypot(vx,vz), dv=ty+1.18-1.27; /* shoulder->wrist-centre, pad hangs 1.18 below it */
+  const L1=2.25, L2=2.42;
+  const dist=Math.min(Math.hypot(dh,dv),L1+L2-.001);
+  const phi=Math.atan2(dh,dv);
+  const alpha=Math.acos(THREE.MathUtils.clamp((L1*L1+dist*dist-L2*L2)/(2*L1*dist),-1,1));
+  const th1=phi-alpha; /* elbow branch matching pick/place poses */
+  const ex=L1*Math.sin(th1), ey=L1*Math.cos(th1);
+  const th2=Math.atan2(dh-ex,dv-ey);
+  const p1=-th1, p2=-(th2-th1), p5=-Math.PI-p1-p2; /* wrist compensates: tool vertical */
+  return [yaw,p1,p2,0,p5,yaw,grip];
+}
 /* gripper geometry, exposed for verification: pad midpoint, pad gap, contact */
 const _padA=new THREE.Vector3(), _padB=new THREE.Vector3(), _padQ=new THREE.Quaternion();
 function padMidpoint(){
@@ -2077,6 +2099,8 @@ function frameOpening(){
 }
 let prevCell=0, beltTravel=null, transferSeq=null, pendingStamp=null;
 window.__beltMoving=false; window.__camPhase='cell';
+window.__camState=()=>({pos:camera.position.toArray(),tgt:controls.target.toArray(),
+  armBase:[TRANSFER_X,0,5.2]});
 const sectionDist={1:0,2:0}; let activeBeltSection=0, activeBeltDir=1;
 function setTransferUI(on){
   window.__transferring=on;
@@ -2111,7 +2135,7 @@ function startTransfer(from,to){
     ['descend',650,pickHover,pickPose],
     ['grip',550,pickPose,pickGrip],
     ['lift',850,pickGrip,liftPose],
-    ['apex-hold',800,liftPose,liftPose], /* hold parcel aloft in gripper so viewer registers the pick */
+    ['apex-hold',1400,liftPose,liftPose], /* hold parcel aloft in gripper so viewer registers the pick */
     ['swing',1450,liftPose,swingPose],
     ['swing2',1450,swingPose,placeHover],
     ['lower',750,placeHover,placePose],
@@ -2123,8 +2147,8 @@ function startTransfer(from,to){
   transferSeq=seq; setTransferUI(true);
   window.__camPhase='to-transfer';
   /* dedicated transfer framing: arm, both conveyor ends, gap, crate, fencing */
-  const tgt=new THREE.Vector3(TRANSFER_X,1.7,3.4);
-  const pos=new THREE.Vector3(TRANSFER_X+7.6,6.9,17.6); /* offset azimuth: parcel clear of arm links during swing */
+  const tgt=new THREE.Vector3(TRANSFER_X,1.9,3.2);
+  const pos=new THREE.Vector3(TRANSFER_X+7.2,7.7,18.2); /* higher/front, offset azimuth: parcel clear of arm column during swing */
   const [pp,tt]=panelAware(pos,tgt); flyTo(pp,tt,1350);
 }
 window.__focusCell=(i,user)=>{
@@ -2194,6 +2218,22 @@ function updateTransfer(now){
     carrier.position.y=BELT_Y+.1; carrier.position.z=BELT_Z;
     sectionDist[seq.toSec]+= (seq.endX-seq.placeX)*e - (seq._lastOut||0); seq._lastOut=(seq.endX-seq.placeX)*e;
   }else{
+    if(seq.attached&&['lift','apex-hold','swing','swing2','lower'].includes(name)){
+      /* IK-guided carry: parcel stays on the front belt plane z=BELT_Z for
+         the whole crossing (lift straight up, swing across, lower straight
+         down); base yaw + elbow retract/extend, wrist keeps tool vertical.
+         Parcel still rigidly follows the pads — IK puts the pads on it. */
+      const APEX_Y=2.08, beltY=BELT_Y+.1;
+      const want=new THREE.Vector3(seq.pickX,APEX_Y,BELT_Z);
+      if(name==='lift') want.y=beltY+(APEX_Y-beltY)*e;
+      else if(name==='swing'||name==='swing2'){
+        const u=name==='swing'?k/2:.5+k/2; /* overall crossing progress */
+        want.x=seq.pickX+(seq.placeX-seq.pickX)*ease(u);
+        want.y=APEX_Y+.16*Math.sin(Math.PI*u); /* gentle apex arc, z fixed */
+      }else if(name==='lower'){ want.x=seq.placeX; want.y=APEX_Y+(beltY-APEX_Y)*e; }
+      applyArmPose(armPoseForCarrier(want,1,seq.attachOffset));
+      carrier.position.copy(padMidpoint()).add(seq.attachOffset);
+    }else{
     if(pFrom&&pTo) applyArmPose(pFrom.map((v,j)=>v+(pTo[j]-v)*e));
     if(seq.attached){
       /* parcel rigidly follows the gripper pads — real pick, no scripted arc */
@@ -2202,6 +2242,7 @@ function updateTransfer(now){
       carrier.position.set(seq.pickX,BELT_Y+.1,BELT_Z);
     }else{
       carrier.position.set(seq.placeX,BELT_Y+.1,BELT_Z);
+    }
     }
   }
   for(const sec of[1,2]) beltTexes[sec].offset.x=-(sectionDist[sec]/1.15)%1;
