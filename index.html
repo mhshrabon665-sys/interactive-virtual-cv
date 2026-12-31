@@ -14,7 +14,8 @@
   --shadow:0 18px 50px rgba(10,15,20,.18);
 }
 *{box-sizing:border-box;margin:0;padding:0}
-html{scroll-behavior:smooth}
+html{scroll-behavior:smooth;overflow-x:clip}
+body{overflow-x:clip}
 body{font-family:"Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--paper);color:var(--ink);line-height:1.55}
 a{color:inherit}
 button{font:inherit;cursor:pointer}
@@ -66,7 +67,7 @@ body[data-mode="dynamic"] #static{display:none}
 .panel .skills-matrix{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}
 .panel .skills-matrix span{background:#f7f1de;border:1px solid #e7dcc0;border-left:4px solid #d49b2a;border-radius:9px;padding:7px 10px;font-size:12.5px;font-weight:700;color:#12332f}
 .panel a.resume-link{display:inline-block;margin-top:11px;background:#d49b2a;color:#241a02;border-radius:999px;padding:9px 18px;font-weight:800;font-size:13px;text-decoration:none}
-.panel{position:absolute;right:16px;top:16px;width:min(332px,calc(100vw - 32px));max-height:calc(100% - 118px);z-index:7;background:rgba(255,253,247,.97);border:1px solid #e7dcc0;border-radius:18px;box-shadow:0 18px 50px rgba(80,60,15,.18);padding:18px 19px 15px;overflow-y:auto}
+.panel{overscroll-behavior:contain;position:absolute;right:16px;top:16px;width:min(332px,calc(100vw - 32px));max-height:calc(100% - 118px);z-index:7;background:rgba(255,253,247,.97);border:1px solid #e7dcc0;border-radius:18px;box-shadow:0 18px 50px rgba(80,60,15,.18);padding:18px 19px 15px;overflow-y:auto}
 .panel .tag{display:inline-block;background:#0f4c46;color:#ffe9b8;font-size:10.5px;font-weight:800;letter-spacing:1.6px;padding:3px 9px;border-radius:999px}
 .panel h3{font-size:21px;line-height:1.2;margin:9px 0 6px;color:#12332f}
 .panel p{font-size:13.8px;color:#45483e;margin-bottom:9px}
@@ -99,7 +100,7 @@ body[data-mode="dynamic"] #static{display:none}
 .seg button.active{background:#0f4c46;color:#ffe9b8;border-color:#0f4c46}
 .cad-controls label{font-size:12.5px;font-weight:700;display:flex;justify-content:space-between;color:#3c4034}
 .cad-controls input[type=range]{width:100%;accent-color:#d49b2a}
-#dynamic .timeline{position:absolute;left:50%;transform:translateX(-50%);bottom:14px;z-index:8;display:flex;align-items:center;gap:4px;background:rgba(255,253,247,.95);border:1px solid #e0d0a4;border-radius:999px;padding:6px 8px;max-width:calc(100vw - 16px);overflow-x:auto;scrollbar-width:none;box-shadow:0 10px 30px rgba(80,60,15,.16)}
+#dynamic .timeline{overscroll-behavior:contain;position:absolute;left:50%;transform:translateX(-50%);bottom:14px;z-index:8;display:flex;align-items:center;gap:4px;background:rgba(255,253,247,.95);border:1px solid #e0d0a4;border-radius:999px;padding:6px 8px;max-width:calc(100vw - 16px);overflow-x:auto;scrollbar-width:none;box-shadow:0 10px 30px rgba(80,60,15,.16)}
 #dynamic .timeline::-webkit-scrollbar{display:none}
 #dynamic .timeline button{border:0;background:transparent;color:#4c5548;border-radius:999px;padding:6px 11px;font-size:12.5px;font-weight:700;white-space:nowrap;display:flex;align-items:center;gap:6px}
 #dynamic .timeline button .dot{width:8px;height:8px;border-radius:50%;background:#d8c894;flex:none}
@@ -110,7 +111,7 @@ body[data-mode="dynamic"] #static{display:none}
 .hint{position:absolute;left:18px;bottom:20px;z-index:6;color:#8a7c55;font-size:12px;pointer-events:none;font-weight:600}
 #gl-fallback{display:none;position:absolute;inset:0;place-items:center;color:#173b37;text-align:center;padding:24px;z-index:9;background:#f8f1de}
 /* Dynamic fills the viewport under the topbar at any topbar height */
-body[data-mode="dynamic"]{height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+body[data-mode="dynamic"]{position:fixed;inset:0;width:100%;height:100dvh;display:flex;flex-direction:column;overflow:hidden;overscroll-behavior:none}
 body[data-mode="dynamic"] .topbar{flex:none}
 body[data-mode="dynamic"] #dynamic{flex:1 1 auto;min-height:0;height:auto}
 @media(max-width:860px){
@@ -655,12 +656,14 @@ window.__setActiveCell=i=>{
     const j=+b.dataset.cell;
     b.classList.toggle('active',j===i);
     b.classList.toggle('done',j<i);
-    if(j===i) b.scrollIntoView({block:'nearest',inline:'center'});
+    if(j===i){ const tl=document.getElementById('timeline');
+      tl.scrollTo({left:b.offsetLeft-(tl.clientWidth-b.offsetWidth)/2,behavior:'smooth'}); }
   });
   document.querySelectorAll('.pin').forEach((p,j)=>p.classList.toggle('active',j===i));
 };
 function goCell(i,user){
   if(window.__transferring) return;
+  if(window.scrollX||window.scrollY) window.scrollTo(0,0);
   const from=currentCell;
   const crossing=(from<=2&&i>=3)||(from>=3&&i<=2);
   currentCell=i;
@@ -2110,7 +2113,7 @@ function panelAware(pos,tgt){
     pos.copy(tgt).add(off);
     const dist2=pos.distanceTo(tgt);
     const upS=new THREE.Vector3().crossVectors(right,dir).normalize();
-    const shift=dist2*tanV*.18;
+    const shift=dist2*tanV*.26;
     pos.addScaledVector(upS,-shift); tgt.addScaledVector(upS,-shift);
   }
   return [pos,tgt];
